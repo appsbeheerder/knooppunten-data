@@ -1,0 +1,50 @@
+name: Bouw hoogtepakketten
+
+# Jaarlijks (1 maart, 04:00 UTC) en handmatig te starten. Mapterhorn verandert zelden.
+on:
+  schedule:
+    - cron: '0 4 1 3 *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bouw-hoogte
+  cancel-in-progress: false
+
+jobs:
+  elevation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PMTILES_VERSION: 1.31.2
+      PMTILES_SHA256: 3ed7dbf4ec2e6dfe5e25b6f70d1ffc932729f93c86db353bf514dd71010a312f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: pmtiles-programma ophalen en controleren
+        run: |
+          set -euo pipefail
+          curl -sSL --retry 5 --retry-delay 15 -o pmtiles.tgz \
+            "https://github.com/protomaps/go-pmtiles/releases/download/v${PMTILES_VERSION}/go-pmtiles_${PMTILES_VERSION}_Linux_x86_64.tar.gz"
+          echo "${PMTILES_SHA256}  pmtiles.tgz" | sha256sum -c -
+          mkdir pm && tar -xzf pmtiles.tgz -C pm pmtiles
+
+      - name: Hoogtepakketten maken
+        run: bash scripts/elevation.sh pm/pmtiles elevation-out
+
+      - name: Publiceren
+        run: |
+          set -euo pipefail
+          dated="elevation-$(date -u +%Y-%m)"
+          for tag in elevation-latest "$dated"; do
+            if ! gh release view "$tag" >/dev/null 2>&1; then
+              gh release create "$tag" --latest=false --title "$tag" \
+                --notes "Hoogtetegels (PMTiles, Terrarium) per provincie uit Mapterhorn. Nederland: AHN.nl, CC BY 4.0; elders o.a. Copernicus. Zie elevation-manifest.json en ATTRIBUTION.md."
+            fi
+            gh release upload "$tag" elevation-out/*.pmtiles elevation-out/elevation-manifest.json --clobber
+          done
